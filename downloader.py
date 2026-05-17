@@ -11,6 +11,7 @@ Architecture
 
 from __future__ import annotations
 
+import re
 import hashlib
 import logging
 import multiprocessing as mp
@@ -97,11 +98,17 @@ def _process_batch(args: tuple[list[dict], WorkerConfig]) -> list[Document]:
     return results
 
 
+
+
+
 def _make_doc_id(record: dict) -> str:
-    """Derive a stable document ID from the record."""
+    """Derive a stable and Windows-safe document ID."""
     candidate = record.get("id") or record.get("doc_id")
     if candidate:
-        return str(candidate)
+        # Видаляємо символи < > : " / \ | ? * які заборонені у Windows
+        safe_id = re.sub(r'[<>:"/\\|?*]', '_', str(candidate))
+        return safe_id
+
     text_prefix = (record.get("text", "") or "")[:200]
     return hashlib.md5(text_prefix.encode("utf-8", errors="replace")).hexdigest()[:16]
 

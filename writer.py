@@ -23,12 +23,28 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, Optional
+import re
 
 logger = logging.getLogger("finepdfs.writer")
 
 _SENTINEL = object()  # signals the writer thread to stop
 
 
+def get_safe_filename(text: str, doc_id: str, num_words: int = 5) -> str:
+    """Бере перші слова тексту і робить з них безпечну назву файлу."""
+    words = text.split()[:num_words]
+    base_name = "_".join(words)
+
+    # Видаляємо всі символи, які заборонені у назвах файлів (Windows/Linux)
+    safe_name = re.sub(r'[<>:"/\\|?*\x00-\x1F]', '', base_name).strip()
+
+    # Якщо після очищення вийшла порожня строка
+    if not safe_name:
+        safe_name = "text"
+
+    # Додаємо перші 6 символів унікального ID в кінець,
+    # щоб уникнути конфлікту, якщо два різні тексти починаються однаково
+    return f"{safe_name}_{doc_id[:6]}"
 # ---------------------------------------------------------------------------
 # Document record
 # ---------------------------------------------------------------------------
@@ -105,7 +121,9 @@ class TxtWriter(BaseWriter):
         self._count += len(documents)
 
     def _write_single(self, doc: Document) -> None:
-        dest = self.output_path / f"{doc.doc_id}.txt"
+        safe_name = get_safe_filename(doc.text, doc.doc_id)
+        dest = self.output_path / f"{safe_name}.txt"
+
         dest.parent.mkdir(parents=True, exist_ok=True)
         _atomic_write_text(dest, doc.text)
 

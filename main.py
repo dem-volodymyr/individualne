@@ -20,11 +20,27 @@ import logging
 import sys
 from pathlib import Path
 from typing import Optional
+import pycountry
+import shutil
+
 
 from config import get_config
 from downloader import DownloadConfig, Downloader
 from utils import ShutdownHandler, build_run_id, setup_logging
 from writer import AsyncBufferedWriter, create_writer
+
+
+def get_language_name(lang_code: str) -> str:
+    """Перетворює код (напр. ukr_Cyrl) у людську назву (Ukrainian)."""
+    base_code = lang_code.split('_')[0]
+    try:
+        lang = pycountry.languages.get(alpha_3=base_code)
+        if lang:
+            return lang.name.replace(" ", "")  # Arabic, English тощо
+    except Exception:
+        pass
+    return lang_code # якщо не знайдено, залишаємо як є
+
 
 # ---------------------------------------------------------------------------
 # Supported languages
@@ -210,16 +226,19 @@ def build_parser() -> argparse.ArgumentParser:
 # ---------------------------------------------------------------------------
 
 def resolve_output_path(args: argparse.Namespace) -> Path:
-    """Determine the output path from CLI args and config."""
+    """Визначає шлях збереження."""
     cfg = get_config()
     if args.output:
-        p = Path(args.output)
+        return Path(args.output)
+
+    # Отримуємо нормальну назву мови
+    lang_name = get_language_name(args.lang)
+
+    if args.per_document:
+        # Створюємо базову папку, наприклад outputs/Arabic
+        return cfg.output_dir / lang_name
     else:
-        if args.per_document:
-            p = cfg.output_dir / f"{args.lang}"
-        else:
-            p = cfg.output_dir / f"{args.lang}.{args.format}"
-    return p
+        return cfg.output_dir / f"{lang_name}.{args.format}"
 
 
 def resolve_ocr_flag(args: argparse.Namespace) -> Optional[bool]:
@@ -309,6 +328,24 @@ def main(argv: Optional[list[str]] = None) -> int:
             log.error("Error during writer flush: %s", exc)
         checkpoint.save()
         log.info("Checkpoint saved. Total written: %d", checkpoint.processed)
+
+        # --- НОВИЙ КОД: Перейменування папки (напр. Arabic -> Arabic128) ---
+        if args.per_document and output_path.exists() and checkpoint.processed > 0:
+            lang_name = get_language_name(args.lang)
+            final_folder = output_path.parent / f"{lang_name}{checkpoint.processed}"
+
+            try:
+                if output_path != final_folder:
+                    if final_folder.exists():
+                        # Якщо така папка вже є (наприклад, з попереднього запуску)
+                        for file in output_path.glob("*"):
+                            shutil.move(str(file), str(final_folder))
+                        output_path.rmdir()
+                    else:
+                        output_path.rename(final_folder)
+                    log.info("Папку успішно перейменовано на: %s", final_folder.name)
+            except Exception as e:
+                log.error("Помилка при перейменуванні папки: %s", e)
 
     return exit_code
 
